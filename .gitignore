@@ -27,3 +27,7 @@ dist-ssr
 no-commit/
 .env
 .env.*
+
+# Test / tool artifacts
+.playwright-mcp/
+test-screenshots/
