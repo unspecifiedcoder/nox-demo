@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { AddressInput } from "@/components/shared/AddressInput";
 import { ResultCard } from "@/components/shared/ResultCard";
 import { ErrorDisplay } from "@/components/shared/ErrorDisplay";
@@ -11,6 +11,7 @@ import {
   buildUrl, parseAddressInfo, parseTokenBalances, parseTransactions,
 } from "@/lib/blockscout";
 import type { Chain, AddressInfo, TokenBalance, Transaction } from "@/lib/blockscout";
+import { pickRepresentativeRoute, type TopologyRoute } from "@/types";
 import { Lock, Wallet, ArrowUpRight, ArrowDownLeft } from "lucide-react";
 
 const EXAMPLE_ADDRESSES = [
@@ -30,13 +31,26 @@ interface PortfolioData {
   txNextPage: Record<string, string> | null;
 }
 
-export function BalanceLookup({ chain }: { chain: Chain }) {
+interface BalanceLookupProps {
+  chain: Chain;
+  initialAddress?: string;
+  topologyRoute: TopologyRoute;
+}
+
+export function BalanceLookup({ chain, initialAddress, topologyRoute }: BalanceLookupProps) {
   const [portfolio, setPortfolio] = useState<PortfolioData | null>(null);
   const [view, setView] = useState<View>("tokens");
   const [loading, setLoading] = useState(false);
-  const [inputValue, setInputValue] = useState<string | undefined>(undefined);
+  const [inputValue, setInputValue] = useState<string | undefined>(initialAddress);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<"rpc" | "api">("rpc");
+  const didAutoLookup = useRef(false);
+
+  const route = useMemo(
+    () => (portfolio ? pickRepresentativeRoute(topologyRoute) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [portfolio, topologyRoute.entryNodes.length, topologyRoute.mixNodes.length, topologyRoute.exitNodes.length],
+  );
 
   const [loadingMore, setLoadingMore] = useState(false);
   const rpc = useRpcCall<string>();
@@ -87,12 +101,25 @@ export function BalanceLookup({ chain }: { chain: Chain }) {
     try {
       const result = mode === "api" ? await lookupViaApi(address) : await lookupViaRpc(address);
       setPortfolio(result);
+      const params = new URLSearchParams();
+      params.set("tab", "balance");
+      params.set("address", address);
+      params.set("chain", chain.id);
+      window.history.replaceState(null, "", `?${params.toString()}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [mode, lookupViaRpc, lookupViaApi]);
+  }, [mode, lookupViaRpc, lookupViaApi, chain.id]);
+
+  useEffect(() => {
+    if (didAutoLookup.current) return;
+    if (initialAddress && initialAddress.startsWith("0x")) {
+      didAutoLookup.current = true;
+      lookup(initialAddress);
+    }
+  }, [initialAddress, lookup]);
 
   const loadTransactions = useCallback(async (pageParams?: Record<string, string>) => {
     if (!portfolio) return;
@@ -168,6 +195,8 @@ export function BalanceLookup({ chain }: { chain: Chain }) {
           <ResultCard
             title={portfolio.info.ensName || truncateAddress(portfolio.info.address)}
             latency={portfolio.latencyMs}
+            route={route}
+            shareUrl={typeof window !== "undefined" ? window.location.href : undefined}
           >
             <div className="flex flex-col gap-4">
               <div className="flex items-baseline gap-3">

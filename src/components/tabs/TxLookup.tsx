@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { AddressInput } from "@/components/shared/AddressInput";
 import { ResultCard } from "@/components/shared/ResultCard";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -11,6 +11,7 @@ import { useHttpCall } from "@/hooks/useHttpCall";
 import { buildUrl } from "@/lib/blockscout";
 import type { Chain } from "@/lib/blockscout";
 import { truncateAddress, formatEther } from "@/lib/format";
+import { pickRepresentativeRoute, type TopologyRoute } from "@/types";
 import { ArrowRight, FileSearch } from "lucide-react";
 
 const EXAMPLE_TX_HASHES = [
@@ -31,15 +32,28 @@ interface TxResult {
   latency: number;
 }
 
-export function TxLookup({ chain }: { chain: Chain }) {
+interface TxLookupProps {
+  chain: Chain;
+  initialHash?: string;
+  topologyRoute: TopologyRoute;
+}
+
+export function TxLookup({ chain, initialHash, topologyRoute }: TxLookupProps) {
   const [result, setResult] = useState<TxResult | null>(null);
   const rpc = useRpcCall<Record<string, string>>();
   const http = useHttpCall<Record<string, unknown>>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [inputValue, setInputValue] = useState<string | undefined>(undefined);
+  const [inputValue, setInputValue] = useState<string | undefined>(initialHash);
+  const didAutoLookup = useRef(false);
 
   const isArbSepolia = chain.id === "arbitrum-sepolia";
+
+  const route = useMemo(
+    () => (result ? pickRepresentativeRoute(topologyRoute) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [result, topologyRoute.entryNodes.length, topologyRoute.mixNodes.length, topologyRoute.exitNodes.length],
+  );
 
   const lookupViaRpc = useCallback(async (hash: string): Promise<TxResult> => {
     const start = Date.now();
@@ -100,12 +114,25 @@ export function TxLookup({ chain }: { chain: Chain }) {
     try {
       const txResult = isArbSepolia ? await lookupViaRpc(hash) : await lookupViaApi(hash);
       setResult(txResult);
+      const params = new URLSearchParams();
+      params.set("tab", "tx");
+      params.set("hash", hash);
+      params.set("chain", chain.id);
+      window.history.replaceState(null, "", `?${params.toString()}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [isArbSepolia, lookupViaRpc, lookupViaApi]);
+  }, [isArbSepolia, lookupViaRpc, lookupViaApi, chain.id]);
+
+  useEffect(() => {
+    if (didAutoLookup.current) return;
+    if (initialHash && initialHash.startsWith("0x")) {
+      didAutoLookup.current = true;
+      lookup(initialHash);
+    }
+  }, [initialHash, lookup]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -130,7 +157,12 @@ export function TxLookup({ chain }: { chain: Chain }) {
       {error && <ErrorDisplay message={error} />}
 
       {result && (
-        <ResultCard title="Transaction" latency={result.latency}>
+        <ResultCard
+          title="Transaction"
+          latency={result.latency}
+          route={route}
+          shareUrl={typeof window !== "undefined" ? window.location.href : undefined}
+        >
           <div className="flex flex-col gap-5">
             <div className="flex items-center gap-3">
               <StatusBadge
