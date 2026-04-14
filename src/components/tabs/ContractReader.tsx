@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { AddressInput } from "@/components/shared/AddressInput";
 import { ResultCard } from "@/components/shared/ResultCard";
 import { HexDisplay } from "@/components/shared/HexDisplay";
@@ -8,6 +8,7 @@ import { RoutingAnimation } from "@/components/shared/RoutingAnimation";
 import { useRpcCall } from "@/hooks/useRpcCall";
 import { KNOWN_ABIS, ERC20_ABI } from "@/lib/abi";
 import { DEFAULT_CHAIN } from "@/lib/blockscout";
+import { pickRepresentativeRoute, type TopologyRoute } from "@/types";
 import { FileCode2, Play } from "lucide-react";
 import { encodeFunctionData, decodeFunctionResult } from "viem";
 import type { Abi, AbiFunction } from "viem";
@@ -18,8 +19,14 @@ const EXAMPLE_CONTRACTS = [
   { label: "NOX-STK", value: "0x208be235AAB9b8b5d86285b2684c8e6743e662b5" },
 ];
 
-export function ContractReader() {
-  const [contractAddress, setContractAddress] = useState("");
+interface ContractReaderProps {
+  initialAddress?: string;
+  topologyRoute: TopologyRoute;
+}
+
+export function ContractReader({ initialAddress, topologyRoute }: ContractReaderProps) {
+  const [contractAddress, setContractAddress] = useState(initialAddress || "");
+  const [externalAddr, setExternalAddr] = useState<string | undefined>(initialAddress);
   const [abi, setAbi] = useState<Abi | null>(null);
   const [selectedFn, setSelectedFn] = useState<string>("");
   const [inputs, setInputs] = useState<Record<string, string>>({});
@@ -29,8 +36,15 @@ export function ContractReader() {
   const [error, setError] = useState<string | null>(null);
   const [latency, setLatency] = useState<number | null>(null);
   const [abiSource, setAbiSource] = useState<"known" | "blockscout" | "erc20-fallback" | null>(null);
+  const didAutoLoad = useRef(false);
 
   const rpc = useRpcCall<string>();
+
+  const route = useMemo(
+    () => (callResult !== null ? pickRepresentativeRoute(topologyRoute) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [callResult, topologyRoute.entryNodes.length, topologyRoute.mixNodes.length, topologyRoute.exitNodes.length],
+  );
 
   const viewFunctions = useMemo(() => {
     if (!abi) return [];
@@ -51,6 +65,10 @@ export function ContractReader() {
     setError(null);
     setAbi(null);
     setAbiSource(null);
+    const params = new URLSearchParams();
+    params.set("tab", "contract");
+    params.set("address", addr);
+    window.history.replaceState(null, "", `?${params.toString()}`);
 
     const known = KNOWN_ABIS[addr];
     if (known) {
@@ -79,6 +97,14 @@ export function ContractReader() {
       setAbiLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (didAutoLoad.current) return;
+    if (initialAddress && initialAddress.startsWith("0x")) {
+      didAutoLoad.current = true;
+      onAddressSubmit(initialAddress);
+    }
+  }, [initialAddress, onAddressSubmit]);
 
   const executeCall = useCallback(async () => {
     if (!contractAddress || !currentFn || !abi) return;
@@ -136,9 +162,16 @@ export function ContractReader() {
         placeholder="0x contract address"
         onSubmit={onAddressSubmit}
         validate="address"
+        externalValue={externalAddr}
       />
 
-      <Examples items={EXAMPLE_CONTRACTS} onSelect={onAddressSubmit} />
+      <Examples
+        items={EXAMPLE_CONTRACTS}
+        onSelect={(v) => {
+          setExternalAddr(v);
+          onAddressSubmit(v);
+        }}
+      />
 
       {contractAddress && abiLoading && (
         <div className="flex items-center gap-2 py-4">
@@ -225,7 +258,12 @@ export function ContractReader() {
           {error && <ErrorDisplay message={error} />}
 
           {callResult !== null && (
-            <ResultCard title={`${selectedFn}() result`} latency={latency}>
+            <ResultCard
+              title={`${selectedFn}() result`}
+              latency={latency}
+              route={route}
+              shareUrl={typeof window !== "undefined" ? window.location.href : undefined}
+            >
               {callResult.startsWith("0x") && callResult.length > 66 ? (
                 <HexDisplay data={callResult} defaultOpen />
               ) : (

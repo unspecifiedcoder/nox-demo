@@ -5,6 +5,7 @@ import { useTopology } from "@/hooks/useTopology";
 import { usePacketTracker } from "@/hooks/usePacketTracker";
 import { CHAINS } from "@/lib/blockscout";
 import type { Chain } from "@/lib/blockscout";
+import { WalletConnect } from "@/components/shared/WalletConnect";
 import { Sun, Moon, Globe } from "lucide-react";
 
 type Theme = "dark" | "light";
@@ -85,6 +86,8 @@ export function Header({ activeTab, onTabChange, connectionStatus, theme, onTogg
             <option key={c.id} value={c.id}>{c.name}</option>
           ))}
         </select>
+
+        <WalletConnect />
 
         <button
           onClick={onToggleTheme}
